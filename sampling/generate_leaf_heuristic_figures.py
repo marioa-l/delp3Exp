@@ -61,10 +61,12 @@ GUIDED_TREES = ("results_tte/analysis_guided/d3/final_tree.json,"
 
 COLOR = {"worlds": "#0072B2", "programs": "#D55E00"}      # Okabe-Ito
 STYLE = {"random": "--", "guided": "-"}
-LABEL = {("worlds", "random"): "Worlds, uniform",
-         ("worlds", "guided"): "Worlds, ancestral",
-         ("programs", "random"): "Programs, uniform",
-         ("programs", "guided"): "Programs, marginal order"}
+# The paper's terms: SamplEM samples scenarios, SamplAM samples subprograms.
+LABEL = {("worlds", "random"): "Scenarios, uniform",
+         ("worlds", "guided"): "Scenarios, ancestral",
+         ("programs", "random"): "Subprograms, uniform",
+         ("programs", "guided"): "Subprograms, marginal order"}
+REC = {"worlds": "scenarios", "programs": "subprograms"}
 EPS = 1e-6                    # the stopping tolerance: gaps below it count as 0
 K_MAX = 1000                  # every sample up to here is in the traces
 K_GRID = np.unique(np.round(np.logspace(0, 3, 40)).astype(int))
@@ -277,7 +279,7 @@ def fig_leaf_exact(res, present, out, tag):
                 ax.text(xi, pi + si + 0.02, f"{pi:.2f}", ha="center", va="bottom",
                         fontsize=8, rotation=90)
     ax.set_xticks(np.arange(len(lv)))
-    ax.set_xticklabels([f"{l}\n{r}\nn={k}" for l, r, k in lv], fontsize=10)
+    ax.set_xticklabels([f"{l}\n{REC[r]}\nn={k}" for l, r, k in lv], fontsize=10)
     ax.tick_params(axis="x", which="minor", bottom=False, top=False)
     ax.set_ylim(0, 1.25 if len(lv) <= 8 else 1.05)
     ax.set_ylabel("Queries at the exact interval\nwithin the cap (fraction)")
@@ -308,7 +310,7 @@ def fig_leaf_grid(res, tr, present, out, tag, kind):
         ax.set_xscale("log")
         if kind == "gap":
             ax.set_yscale("log")
-        ax.text(0.04, 0.05 if kind == "gap" else 0.95, f"{l} · {r} · n={k}",
+        ax.text(0.04, 0.05 if kind == "gap" else 0.95, f"{l} · {REC[r]} · n={k}",
                 transform=ax.transAxes, fontsize=10,
                 va="bottom" if kind == "gap" else "top")
     for ax in axes.flat[len(lv):]:

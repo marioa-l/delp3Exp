@@ -20,6 +20,8 @@ const WORLDS   = "0072B2";
 const PROGRAMS = "D55E00";
 const MUTED    = "666666";
 const BODY     = "Calibri";
+// Leaf text in the paper's terms: SamplEM samples scenarios, SamplAM subprograms.
+const LEAF     = { worlds: "scenarios", programs: "subprograms" };
 
 const outPath = process.argv[2];
 const paths = process.argv.slice(3);
@@ -128,7 +130,7 @@ function drawTree(tree, notes) {
       fill: { color }, line: { color: NODE_ED, width: LINE }, objectName: `leaf${k}`,
     });
     s.addText([
-      { text: n.cls, options: { bold: true, breakLine: true } },
+      { text: LEAF[n.cls] || n.cls, options: { bold: true, breakLine: true } },
       { text: big ? `n=${total}  ${purity}%` : `n=${total}`, options: big ? {} : { breakLine: true } },
       ...(big ? [] : [{ text: `${purity}%` }]),
     ], {

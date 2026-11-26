@@ -409,6 +409,12 @@ exact interval sits on one band (lower bound / alpha^l, upper bound by
 Configuration" with `conv_funnel_<config>` (both algorithms against time, one
 figure per configuration; counts in `conv_funnel_configs.csv`).
 
+Terms: the paper says scenarios (SamplEM) and subprograms (SamplAM), never
+worlds/programs for samples; figure legends, tree leaves and captions follow
+it. Sec. 3.3 has Algorithm 3 (AncestralSelect) and Algorithm 4
+(MarginalOrder). `images/final_tree.pdf` is now exported with LibreOffice from
+slide 6 (`soffice --convert-to pdf`, `pdfseparate -f 6 -l 6`, `pdfcrop`).
+
 Older note, superseded: a new version of the paper will be supplied; edit that
 one, not the `KBS_...` copy described below.
 
