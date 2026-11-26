@@ -401,6 +401,14 @@ questions; slide 6 of `final_trees_guided.pptx`, outputs in
 gap-vs-time and example figures split by its recommendation
 (`generate_leaf_heuristic_figures.py --split d5`, the default).
 
+2026-11-26: Fig. 6 (`conv_example_intervals`) is now 2x2: the two example
+queries on top, and below every query of the same configuration (CMS, SSC)
+recommended to that algorithm with alpha^u < 1, bounds normalised so each
+exact interval sits on one band (lower bound / alpha^l, upper bound by
+(u - alpha^u) / (1 - alpha^u)). New appendix section "Normalised Bounds per
+Configuration" with `conv_funnel_<config>` (both algorithms against time, one
+figure per configuration; counts in `conv_funnel_configs.csv`).
+
 Older note, superseded: a new version of the paper will be supplied; edit that
 one, not the `KBS_...` copy described below.
 

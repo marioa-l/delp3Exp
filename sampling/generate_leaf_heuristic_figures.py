@@ -15,9 +15,15 @@ Writes PDF and PNG to --output_dir:
                             per leaf of the tree
     conv_leaf_gap_<tree>    distance to the exact interval over time, per leaf
     conv_leaf_mass_<tree>   mass visited after k samples, per leaf
-    conv_example_intervals  l and u sample by sample for one query per
-                            recommendation (A worlds, B programs)
-and conv_curves.csv with every plotted mean and standard error.
+    conv_example_intervals  top, l and u sample by sample for one query per
+                            recommendation (A worlds, B programs); bottom (C,
+                            D), the bounds of every query of the same
+                            configuration, normalised so that each exact
+                            interval sits on one band
+    conv_funnel_<config>    the normalised bounds of both algorithms against
+                            time, one figure per configuration (appendix)
+and conv_curves.csv with every plotted mean and standard error, and
+conv_funnel_configs.csv with the counts behind each conv_funnel figure.
 
 Compare the order within a method against k, and the methods against time:
 a program groups every world that induces it, so per sample it always holds
@@ -320,46 +326,151 @@ def fig_leaf_grid(res, tr, present, out, tag, kind):
     save(fig, out, f"conv_leaf_{kind}_{tag}")
 
 
-def fig_example(res, tr, present, out):
-    fig, axes = plt.subplots(1, 2, figsize=(10, 4))
-    for ax, m, s in zip(axes, ("worlds", "programs"), "AB"):
-        if not {(m, "random"), (m, "guided")} <= set(present):
-            ax.axis("off")
-            continue
+# ── Normalised bounds: every query's exact interval on one band ─────────────
+BAND = (0.4, 0.6)
+CONFIG_ORDER = ["sss", "sms", "scs", "mss", "mms", "mcs", "cms", "ccs", "css",
+                "ssm", "smm", "scm", "cmm", "ssc", "smc"]
+
+
+def bounds_on(sub, groups, m, f, x, col):
+    """l and u of every query of sub at the points x of trace column col (k
+    or t): [0, 1] before the first sample, the final state after the last."""
+    L, U = [], []
+    for q in sub[KEY].itertuples(index=False):
+        t = groups[tuple(q) + (m, f)]
+        i = np.searchsorted(t[col].values, x, side="right") - 1
+        L.append(np.where(i >= 0, t.l.values[np.clip(i, 0, None)], 0.0))
+        U.append(np.where(i >= 0, t.u.values[np.clip(i, 0, None)], 1.0))
+    return np.array(L), np.array(U)
+
+
+def normalise(L, U, sub):
+    """Each query's exact interval onto BAND: the lower bound as the fraction
+    of alpha^l it has reached, the upper as the fraction of 1 - alpha^u still
+    left. Queries need alpha^u < 1; a lower bound with alpha^l = 0 is exact
+    from the start and sits on the band."""
+    el, eu = sub.exact_l.values[:, None], sub.exact_u.values[:, None]
+    yl = np.where(el > 0, BAND[0] * np.clip(L / np.where(el > 0, el, 1), 0, 1), BAND[0])
+    yu = BAND[1] + (1 - BAND[1]) * np.clip((U - eu) / (1 - eu), 0, 1)
+    return yl, yu
+
+
+def funnel(ax, x, sub, groups, curves, col, faint):
+    """Median of the normalised bounds over the queries of sub, with the
+    interquartile range of the guided curves (and of all, plus every query
+    as a faint line, when faint). Returns the medians per curve."""
+    ax.axhspan(*BAND, color="0.85", lw=0)
+    med = {}
+    for m, f in curves:
+        yl, yu = normalise(*bounds_on(sub, groups, m, f, x, col), sub)
+        med[(m, f)] = (np.median(yl, 0), np.median(yu, 0))
+        for y in (yl, yu):
+            if faint:
+                for r in y:
+                    ax.plot(x, r, STYLE[f], color=COLOR[m], lw=0.4, alpha=0.07)
+            if faint or f == "guided":
+                ax.fill_between(x, np.quantile(y, .25, 0), np.quantile(y, .75, 0),
+                                color=COLOR[m], alpha=0.18 if f == "guided" else 0.10, lw=0)
+            ax.plot(x, np.median(y, 0), STYLE[f], color=COLOR[m], lw=2.2)
+    ax.set_xscale("log")
+    ax.set_ylim(-0.02, 1.02)
+    ax.set_yticks([0, BAND[0], BAND[1], 1])
+    ax.set_yticklabels(["0", r"$\alpha^\ell$", r"$\alpha^u$", "1"])
+    ax.tick_params(axis="y", which="minor", left=False, right=False)
+    return med
+
+
+def reached(x, med, tol=0.01):
+    """First x at which both median bounds are within tol of their exact value."""
+    yl, yu = med
+    ok = (yl >= BAND[0] * (1 - tol)) & (yu <= BAND[1] + (1 - BAND[1]) * tol)
+    return x[np.argmax(ok)] if ok.any() else None
+
+
+def legend(fig, curves, y, ncol):
+    handles = [plt.Rectangle((0, 0), 1, 1, color="0.85")] + \
+        [plt.Line2D([], [], color=COLOR[m], ls=STYLE[f], lw=2) for m, f in curves]
+    fig.legend(handles, ["Exact interval"] + [LABEL[c] for c in curves], loc="upper center",
+               ncol=ncol, frameon=False, bbox_to_anchor=(0.5, y), fontsize=10)
+
+
+def fig_example(res, tr, present, out, groups):
+    """Top: l and u sample by sample for one query per algorithm. Bottom: the
+    normalised bounds of every query of the same configuration for which the
+    tree recommends that algorithm (and alpha^u < 1)."""
+    fig, axes = plt.subplots(2, 2, figsize=(10, 7.8), sharex="col")
+    for c, m in enumerate(("worlds", "programs")):
+        ax, axb = axes[0, c], axes[1, c]
         q = res[(res.rec_split == m) & res[f"{m}_random_tte"].notna()
                 & res[f"{m}_guided_tte"].notna() & (res[f"{m}_random_tte"] >= 10)]
-        if q.empty:
-            ax.axis("off")
+        if not {(m, "random"), (m, "guided")} <= set(present) or q.empty:
+            ax.axis("off"); axb.axis("off")
             continue
         # The query of median speed-up, so the example is typical, not the best.
         q = q.assign(r=np.log(q[f"{m}_guided_tte"] / q[f"{m}_random_tte"])).sort_values("r")
         row = q.iloc[len(q) // 2]
         key = tuple(row[KEY])
-        ax.axhspan(row.exact_l, row.exact_u, color="0.85", lw=0, label="Exact interval")
+        ax.axhspan(row.exact_l, row.exact_u, color="0.85", lw=0)
         if row.exact_u - row.exact_l < 0.01:
             ax.axhline(row.exact_l, color="0.5", lw=1)
-        mine = ((tr.method == m) & (tr.config == key[0]) & (tr.model == key[1])
-                & (tr.literal == key[2]) & (tr.run == key[3]))
         for f in ("random", "guided"):
-            t = tr[mine & (tr.family == f)]
+            t = groups[key + (m, f)]
             for col in ("l", "u"):
-                ax.step(t.k, t[col], STYLE[f], where="post", color=COLOR[m], lw=2,
-                        label=f"{LABEL[(m, f)]}: l and u" if col == "l" else None)
+                ax.step(t.k, t[col], STYLE[f], where="post", color=COLOR[m], lw=2)
         ax.set_xscale("log")
         ax.set_ylim(-0.02, 1.02)
-        ax.set_xlabel("Distinct samples visited, k")
-        ax.text(1.0, 1.02, f"{key[0]}/{key[1]}, {key[2]}", transform=ax.transAxes,
-                ha="right", va="bottom", fontsize=10)
-        letter(ax, s)
+        letter(ax, "AB"[c])
         print(f"example {m}: {key}  tte uniform {row[f'{m}_random_tte']:.1f} s, "
               f"guided {row[f'{m}_guided_tte']:.1f} s")
-    axes[0].set_ylabel("Probability")
-    handles = [plt.Rectangle((0, 0), 1, 1, color="0.85")] + \
-        [plt.Line2D([], [], color=COLOR[m], ls=STYLE[f], lw=2) for m, f in present]
-    labels = ["Exact interval"] + [f"{LABEL[c]}: l and u" for c in present]
-    fig.legend(handles, labels, loc="upper center", ncol=3, frameon=False,
-               bbox_to_anchor=(0.5, 0.0), fontsize=10)
+
+        sub = res[(res.config == key[0]) & (res.rec_split == m) & (res.exact_u < 1 - EPS)]
+        kmax = max(int(groups[tuple(k) + (m, f)].k.max())
+                   for k in sub[KEY].itertuples(index=False) for f in ("random", "guided"))
+        x = np.unique(np.round(np.logspace(0, np.log10(kmax), 80)).astype(int))
+        med = funnel(axb, x, sub, groups, [(m, "random"), (m, "guided")], "k", faint=True)
+        axb.text(0.97, 0.5, f"{key[0].upper()}, n = {len(sub)}", transform=axb.transAxes,
+                 ha="right", va="center", fontsize=11)
+        axb.set_xlabel("Distinct samples visited, k")
+        letter(axb, "CD"[c])
+        print(f"  {key[0]} all queries for {m}: n={len(sub)}; median bounds within 1% of "
+              + ", ".join(f"{f} at k={reached(x, med[(m, f)])}" for f in ("random", "guided")))
+    axes[0, 0].set_ylabel("Probability")
+    axes[1, 0].set_ylabel("Bounds, normalised per query")
+    fig.tight_layout()
+    legend(fig, present, 0.0, 3)
     save(fig, out, "conv_example_intervals")
+
+
+def fig_config_funnels(res, present, out, groups):
+    """Appendix: per configuration, the normalised bounds of both algorithms
+    against time, on the queries with alpha^u < 1."""
+    cap = float(res.time_limit.iloc[0])
+    x = np.logspace(-1, np.log10(cap), 90)
+    rows = []
+    cfgs = [c for c in CONFIG_ORDER if c in set(res.config)] + \
+        sorted(set(res.config) - set(CONFIG_ORDER))
+    for cfg in cfgs:
+        sub = res[(res.config == cfg) & (res.exact_u < 1 - EPS)]
+        if sub.empty:
+            continue
+        fig, ax = plt.subplots(figsize=(8, 5))
+        med = funnel(ax, x, sub, groups, present, "t", faint=False)
+        ax.set_xlim(x[0], cap)
+        ax.set_xlabel("Time (s)")
+        ax.set_ylabel("Bounds, normalised per query")
+        ax.text(0.98, 0.5, f"{cfg.upper()}, n = {len(sub)}", transform=ax.transAxes,
+                ha="right", va="center", fontsize=11)
+        legend(fig, present, 0.0, 3)
+        save(fig, out, f"conv_funnel_{cfg}")
+        row = dict(config=cfg, n=len(sub), n_lower_exact_at_0=int((sub.exact_l <= 0).sum()),
+                   rec_worlds=int((sub.rec_split == "worlds").sum()),
+                   rec_programs=int((sub.rec_split == "programs").sum()))
+        for m, f in present:
+            row[f"{m}_{f}_exact"] = int(sub[f"{m}_{f}_tte"].notna().sum())
+            row[f"{m}_{f}_median_within_1pct_s"] = reached(x, med[(m, f)])
+        rows.append(row)
+    pd.DataFrame(rows).to_csv(os.path.join(out, "conv_funnel_configs.csv"), index=False)
+    print("wrote conv_funnel_configs.csv")
 
 
 def main():
@@ -381,10 +492,13 @@ def main():
         res = route(res, args.trees, args.features_csv)
     res["rec_split"] = res[f"rec_{args.split}"]
     tags = [c[5:] for c in res.columns if c.startswith("leaf_")]
+    groups = dict(tuple(tr.sort_values(KEY + ["method", "family", "k"])
+                          .groupby(KEY + ["method", "family"])))
     fig_mass(res, tr, present, args.output_dir)
     fig_gap(res, tr, present, args.output_dir)
     fig_exact(res, tr, present, args.output_dir)
-    fig_example(res, tr, present, args.output_dir)
+    fig_example(res, tr, present, args.output_dir, groups)
+    fig_config_funnels(res, present, args.output_dir, groups)
     for tag in tags:
         fig_leaf_exact(res, present, args.output_dir, tag)
         fig_leaf_grid(res, tr, present, args.output_dir, tag, "gap")
