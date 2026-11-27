@@ -6,66 +6,69 @@
 //         induce the same subprogram, so each draw contributes the summed
 //         probability of a whole region.
 //
-// The asymmetry between the two is the point of the figure: a scenario induces
-// exactly one subprogram, while a subprogram is induced by many scenarios.
-//
-// Every element is a native shape, so the diagram stays editable.
+// The scenarios sit at the same positions in both panels, so the right panel
+// reads as a partition of the left one. Sized for a full-width figure: large
+// circles, type that stays legible once the slide is scaled to the column,
+// and margins of 0.3 in (export with pdfcrop to drop the rest). Every element
+// is a native shape, so the diagram stays editable.
 //
 //   node sampling/approaches_to_pptx.js <out.pptx>
 
 const pptxgen = require("pptxgenjs");
 
 const INK     = "1B1D21";
-const MUTED   = "5A5E66";
+const MUTED   = "4A4E55";
 const SPACE   = "EDEFF2";   // the scenario space
 const EDGE    = "333333";
 const EM      = "0072B2";   // scenario sampling
 const AM      = "D55E00";   // subprogram sampling
 const DOT     = "FFFFFF";
-const BODY    = "Calibri";
+const FONT    = "Arial";
 
-const out = process.argv[2] || "images/enfoques_new.pptx";
+const out = process.argv[2] || "images/enfoques.pptx";
 
 const pres = new pptxgen();
-pres.layout = "LAYOUT_WIDE";          // 13.3 x 7.5 in
+pres.layout = "LAYOUT_WIDE";          // 13.33 x 7.5 in
 pres.title = "Sampling approaches";
 const s = pres.addSlide();
 
-const D = 3.9;                        // circle diameter
-const CY = 1.52;                      // circle top
-const LX = 0.95, RX = 8.1;            // circle left edges
+const SW = 13.33, M = 0.3;            // slide width, outer margin
+const GAP = 0.4;                      // between the two panels
+const PW = (SW - 2 * M - GAP) / 2;    // panel width
+const D = 4.9;                        // circle diameter
+const CY = 0.85;                      // circle top
+const panelX = [M, M + PW + GAP];
+const circleX = panelX.map(x => x + (PW - D) / 2);
+const [LX, RX] = circleX;
+
+const DOT_D = 0.62, DOT_FS = 18;      // scenario dots
+const TITLE_FS = 28, WEDGE_FS = 24, NAME_FS = 24, RULE_FS = 20;
 
 // ---------------------------------------------------------------- helpers
-const circle = (x, name) =>
+// a scenario, drawn as a dot; `on` marks it as drawn by the sampler
+const dot = (cx, cy, i, on, accent, name) => {
   s.addShape(pres.ShapeType.ellipse, {
-    x, y: CY, w: D, h: D,
-    fill: { color: SPACE }, line: { color: EDGE, width: 2 },
-    objectName: name,
-  });
-
-// a scenario, drawn as a small dot; `on` marks it as drawn by the sampler
-const dot = (cx, cy, label, on, accent, name) => {
-  const d = 0.46;
-  s.addShape(pres.ShapeType.ellipse, {
-    x: cx - d / 2, y: cy - d / 2, w: d, h: d,
+    x: cx - DOT_D / 2, y: cy - DOT_D / 2, w: DOT_D, h: DOT_D,
     fill: { color: on ? accent : DOT },
-    line: { color: on ? accent : "9AA0A6", width: on ? 2 : 1 },
+    line: { color: on ? accent : "9AA0A6", width: on ? 2 : 1.25 },
     objectName: name,
   });
-  s.addText(label, {
-    x: cx - 0.33, y: cy - 0.16, w: 0.66, h: 0.32, isTextBox: true, margin: 0,
-    fontFace: BODY, fontSize: 10, color: on ? "FFFFFF" : INK,
+  s.addText([{ text: "σ" }, { text: String(i), options: { subscript: true } }], {
+    x: cx - 0.45, y: cy - 0.22, w: 0.9, h: 0.44, isTextBox: true, margin: 0,
+    fontFace: FONT, fontSize: DOT_FS, color: on ? "FFFFFF" : INK,
     align: "center", valign: "middle", objectName: name + "-t",
   });
 };
 
-// Scenarios in polar coordinates about the centre, each placed inside one
-// wedge and short of the rim, so the wedge labels can sit outside the circle
-// without colliding with them. [angle in degrees, radius as a fraction of D]
+// Scenarios in polar coordinates about the centre (screen angles, clockwise
+// from 3 o'clock), each inside one wedge, on or near its bisector and short of
+// the rim, where the wedge labels go. Checked to keep dots 0.76 in apart and
+// at least 0.38 in from a wedge boundary. [angle in degrees, radius as a
+// fraction of D]
 const P = [
-  [330, 0.20], [ 20, 0.30], [ 45, 0.19], [ 95, 0.30],
-  [115, 0.20], [160, 0.29], [185, 0.17], [215, 0.30],
-  [268, 0.26], [290, 0.17], [ 60, 0.32],
+  [337.5, 0.26], [ 18, 0.30], [ 45, 0.17], [120, 0.31],
+  [120, 0.155], [180, 0.31], [180, 0.155], [232.5, 0.27],
+  [285, 0.31], [285, 0.155], [ 68, 0.31],
 ];
 const at = (x0, p) => {
   const a = p[0] * Math.PI / 180;
@@ -74,96 +77,97 @@ const at = (x0, p) => {
 };
 
 // ============================================ left: scenario-based sampling
-circle(LX, "space-left");
-const drawnLeft = new Set([0, 5, 8]);
+s.addShape(pres.ShapeType.ellipse, {
+  x: LX, y: CY, w: D, h: D,
+  fill: { color: SPACE }, line: { color: EDGE, width: 2 }, objectName: "space-left",
+});
+const drawnLeft = new Set([0, 2, 5, 9]);          // σ1, σ3, σ6, σ10
 P.forEach((p, i) => {
   const [cx, cy] = at(LX, p);
-  dot(cx, cy, `σ${sub(i + 1)}`, drawnLeft.has(i), EM, `l-dot-${i}`);
+  dot(cx, cy, i + 1, drawnLeft.has(i), EM, `l-dot-${i}`);
 });
 
 // ====================================== right: subprogram-based sampling
 // Wedges partition the space: each is the set of scenarios inducing one
 // subprogram. Drawing one wedge collects the probability of all of them.
+// Each wedge is as wide as the scenarios it holds need: 45° for one, 60° for
+// two, 90° for three.
 const wedges = [
-  { from: 300, to: 360, label: "𝒫¹" },
-  { from: 0,   to:  65, label: "𝒫²" },
-  { from: 65,  to: 130, label: "𝒫³" },
-  { from: 130, to: 196, label: "𝒫⁴" },
-  { from: 196, to: 250, label: "𝒫⁵" },
-  { from: 250, to: 300, label: "𝒫⁶" },
+  { from: 315, to: 360, label: "1" },
+  { from: 0,   to:  90, label: "2" },
+  { from: 90,  to: 150, label: "3" },
+  { from: 150, to: 210, label: "4" },
+  { from: 210, to: 255, label: "5" },
+  { from: 255, to: 315, label: "6" },
 ];
-const picked = 2;                      // the wedge the sampler drew
+const picked = 2;                                 // 𝒫³, holding σ4 and σ5
 wedges.forEach((w, i) => {
   s.addShape(pres.ShapeType.pie, {
     x: RX, y: CY, w: D, h: D,
     angleRange: [w.from, w.to],
-    fill: { color: i === picked ? AM : SPACE,
-            transparency: i === picked ? 25 : 0 },
-    line: { color: EDGE, width: 1.25 },
+    fill: { color: i === picked ? AM : SPACE, transparency: i === picked ? 20 : 0 },
+    line: { color: EDGE, width: 1.5 },
     objectName: `wedge-${i}`,
   });
+});
+P.forEach((p, i) => {
+  const [cx, cy] = at(RX, p);
+  dot(cx, cy, i + 1, false, AM, `r-dot-${i}`);
+});
+// labels inside each wedge, near the rim (outside the ring of scenarios)
+wedges.forEach((w, i) => {
   const mid = ((w.from + w.to) / 2) * Math.PI / 180;
-  const r = D * 0.60;                  // outside the rim: no collision with dots
+  const r = D * 0.43;
   const cx = RX + D / 2 + r * Math.cos(mid);
   const cy = CY + D / 2 + r * Math.sin(mid);
-  s.addText(w.label, {
-    x: cx - 0.35, y: cy - 0.18, w: 0.7, h: 0.36, isTextBox: true, margin: 0,
-    fontFace: BODY, fontSize: 13, bold: true,
-    color: i === picked ? AM : MUTED,
+  s.addText([{ text: "𝒫" }, { text: w.label, options: { superscript: true } }], {
+    x: cx - 0.4, y: cy - 0.24, w: 0.8, h: 0.48, isTextBox: true, margin: 0,
+    fontFace: FONT, fontSize: WEDGE_FS, bold: true,
+    color: i === picked ? "FFFFFF" : MUTED,
     align: "center", valign: "middle", objectName: `wedge-label-${i}`,
   });
 });
-// the same scenarios, now seen as members of the regions
-P.forEach((p, i) => {
-  const [cx, cy] = at(RX, p);
-  dot(cx, cy, `σ${sub(i + 1)}`, false, AM, `r-dot-${i}`);
-});
 
 // ================================================================ labels
-const panelLabel = (x, tag, name, rule, color, key) => {
+const title = (x, runs, key) => s.addText(runs, {
+  x: x - 0.4, y: 0.18, w: D + 0.8, h: 0.5, isTextBox: true, margin: 0,
+  fontFace: FONT, fontSize: TITLE_FS, color: INK, align: "center", valign: "middle",
+  objectName: key,
+});
+title(LX, [{ text: "Scenario space 2" }, { text: "E", options: { superscript: true } }],
+      "space-name-left");
+title(RX, [{ text: "Subprogram space 2" }, { text: "Γ", options: { superscript: true } }],
+      "space-name-right");
+
+const caption = (x, tag, name, rule, color, key) => {
   s.addText([{ text: `(${tag})  `, options: { bold: true } },
              { text: name, options: { bold: true, color } }], {
-    x, y: CY + D + 0.46, w: D, h: 0.3, isTextBox: true, margin: 0,
-    fontFace: BODY, fontSize: 14, color: INK, align: "center",
+    x: x, y: CY + D + 0.2, w: PW, h: 0.42, isTextBox: true, margin: 0,
+    fontFace: FONT, fontSize: NAME_FS, color: INK, align: "center",
     objectName: key + "-name",
   });
   s.addText(rule, {
-    x: x - 0.35, y: CY + D + 0.80, w: D + 0.7, h: 0.6, isTextBox: true,
-    margin: 0, fontFace: BODY, fontSize: 12, color: MUTED, align: "center",
+    x: x, y: CY + D + 0.66, w: PW, h: 0.8, isTextBox: true, margin: 0,
+    fontFace: FONT, fontSize: RULE_FS, color: MUTED, align: "center", valign: "top",
     objectName: key + "-rule",
   });
 };
+caption(panelX[0], "a", "scenario-based  (SamplEM)", [
+  { text: "draw σ, build the induced 𝒫" },
+  { text: "σ", options: { superscript: true } },
+  { text: ",", options: { breakLine: true } },
+  { text: "add ℰ(σ) to the interval" },
+], EM, "left");
+caption(panelX[1], "b", "subprogram-based  (SamplAM)", [
+  { text: "draw a subprogram, add the summed", options: { breakLine: true } },
+  { text: "mass Σ ℰ(σ) of every σ inducing it" },
+], AM, "right");
 
-panelLabel(LX, "a", "scenario-based  (SamplEM)",
-  "draw σ, build the induced 𝒫 σ,\nadd ℰ(σ) to the interval", EM, "left");
-panelLabel(RX, "b", "subprogram-based  (SamplAM)",
-  "draw a subprogram, add the summed\nmass Σ ℰ(σ) of every σ inducing it", AM, "right");
-
-// the asymmetry, stated between the panels
+// between the panels
 s.addShape(pres.ShapeType.line, {
-  x: LX + D + 0.42, y: CY + 0.5, w: 0, h: D - 1.0,
-  line: { color: "C9CBCD", width: 1, dashType: "dash" },
+  x: SW / 2, y: CY + 0.3, w: 0, h: D - 0.6,
+  line: { color: "B9BCC0", width: 1.5, dashType: "dash" },
   objectName: "divider",
 });
-s.addText("one scenario induces\nexactly one subprogram,\nbut a subprogram is\ninduced by many scenarios",
-  { x: LX + D + 0.12, y: CY + 1.25, w: 2.6, h: 1.3, isTextBox: true,
-    margin: 0, fontFace: BODY, fontSize: 11.5, italic: true, color: MUTED,
-    align: "center", valign: "middle", objectName: "asymmetry" });
-
-// the space itself, named once
-const spaceName = (x, key) => s.addText(
-  [{ text: "scenario space  2", options: {} },
-   { text: "E", options: { superscript: true } }],
-  { x, y: CY - 0.92, w: D, h: 0.3, isTextBox: true, margin: 0,
-    fontFace: BODY, fontSize: 12, color: MUTED, align: "center",
-    objectName: key });
-spaceName(LX, "space-name-left");
-spaceName(RX, "space-name-right");
-
-function sub(n) {
-  const map = { 0: "₀", 1: "₁", 2: "₂", 3: "₃", 4: "₄", 5: "₅",
-                6: "₆", 7: "₇", 8: "₈", 9: "₉" };
-  return String(n).split("").map(c => map[c]).join("");
-}
 
 pres.writeFile({ fileName: out }).then(f => console.log("wrote", f));
