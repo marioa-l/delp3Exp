@@ -23,7 +23,9 @@ Writes PDF and PNG to --output_dir:
     conv_funnel_<config>    the normalised bounds of both algorithms against
                             time, one figure per configuration (appendix)
 and conv_curves.csv with every plotted mean and standard error, and
-conv_funnel_configs.csv with the counts behind each conv_funnel figure.
+conv_funnel_configs.csv with the counts behind each conv_funnel figure, and
+conv_example_intervals_{C,D}_{queries,summary}.csv with the data of panels C
+and D (see export_funnel).
 
 Compare the order within a method against k, and the methods against time:
 a program groups every world that induces it, so per sample it always holds
@@ -360,12 +362,15 @@ def normalise(L, U, sub):
 def funnel(ax, x, sub, groups, curves, col, faint):
     """Median of the normalised bounds over the queries of sub, with the
     interquartile range of the guided curves (and of all, plus every query
-    as a faint line, when faint). Returns the medians per curve."""
+    as a faint line, when faint). Returns the medians per curve and, per
+    curve, the bounds and their normalised positions (query x point)."""
     ax.axhspan(*BAND, color="0.85", lw=0)
-    med = {}
+    med, raw = {}, {}
     for m, f in curves:
-        yl, yu = normalise(*bounds_on(sub, groups, m, f, x, col), sub)
+        L, U = bounds_on(sub, groups, m, f, x, col)
+        yl, yu = normalise(L, U, sub)
         med[(m, f)] = (np.median(yl, 0), np.median(yu, 0))
+        raw[(m, f)] = (L, U, yl, yu)
         for y in (yl, yu):
             if faint:
                 for r in y:
@@ -379,7 +384,36 @@ def funnel(ax, x, sub, groups, curves, col, faint):
     ax.set_yticks([0, BAND[0], BAND[1], 1])
     ax.set_yticklabels(["0", r"$\alpha^\ell$", r"$\alpha^u$", "1"])
     ax.tick_params(axis="y", which="minor", left=False, right=False)
-    return med
+    return med, raw
+
+
+def export_funnel(out, name, x, xname, sub, raw):
+    """The data behind a funnel panel, in two CSVs. <name>_queries.csv: every
+    query, curve and point, with l and u, the exact interval, the fraction of
+    alpha^l reached by l (lower_progress, 1 when alpha^l = 0), the fraction of
+    1 - alpha^u still above alpha^u (upper_remaining), and the plotted
+    positions y_lower = BAND0 * lower_progress, y_upper = BAND1 + (1 - BAND1)
+    * upper_remaining. <name>_summary.csv: the medians and quartiles of y that
+    the panel draws."""
+    el, eu = sub.exact_l.values[:, None], sub.exact_u.values[:, None]
+    keys = list(sub[KEY].itertuples(index=False))
+    rows, summ = [], []
+    for (m, f), (L, U, yl, yu) in raw.items():
+        prog = np.where(el > 0, np.clip(L / np.where(el > 0, el, 1), 0, 1), 1.0)
+        rem = np.clip((U - eu) / (1 - eu), 0, 1)
+        for i, q in enumerate(keys):
+            rows += [(*q, LABEL[(m, f)], xv, L[i, j], U[i, j], el[i, 0], eu[i, 0],
+                      prog[i, j], rem[i, j], yl[i, j], yu[i, j]) for j, xv in enumerate(x)]
+        for bound, y in (("lower", yl), ("upper", yu)):
+            summ += [(LABEL[(m, f)], bound, xv, np.median(y[:, j]), np.quantile(y[:, j], .25),
+                      np.quantile(y[:, j], .75), len(y)) for j, xv in enumerate(x)]
+    pd.DataFrame(rows, columns=KEY + ["curve", xname, "l", "u", "exact_l", "exact_u",
+                                      "lower_progress", "upper_remaining", "y_lower",
+                                      "y_upper"]).to_csv(
+        os.path.join(out, f"{name}_queries.csv"), index=False)
+    pd.DataFrame(summ, columns=["curve", "bound", xname, "median", "q25", "q75", "n"]).to_csv(
+        os.path.join(out, f"{name}_summary.csv"), index=False)
+    print(f"wrote {name}_queries.csv, {name}_summary.csv")
 
 
 def reached(x, med, tol=0.01):
@@ -429,7 +463,8 @@ def fig_example(res, tr, present, out, groups):
         kmax = max(int(groups[tuple(k) + (m, f)].k.max())
                    for k in sub[KEY].itertuples(index=False) for f in ("random", "guided"))
         x = np.unique(np.round(np.logspace(0, np.log10(kmax), 80)).astype(int))
-        med = funnel(axb, x, sub, groups, [(m, "random"), (m, "guided")], "k", faint=True)
+        med, raw = funnel(axb, x, sub, groups, [(m, "random"), (m, "guided")], "k", faint=True)
+        export_funnel(out, f"conv_example_intervals_{'CD'[c]}", x, "k", sub, raw)
         axb.text(0.97, 0.5, f"{key[0].upper()}, n = {len(sub)}", transform=axb.transAxes,
                  ha="right", va="center", fontsize=11)
         axb.set_xlabel("Distinct samples visited, k")
@@ -456,7 +491,7 @@ def fig_config_funnels(res, present, out, groups):
         if sub.empty:
             continue
         fig, ax = plt.subplots(figsize=(8, 5))
-        med = funnel(ax, x, sub, groups, present, "t", faint=False)
+        med, _ = funnel(ax, x, sub, groups, present, "t", faint=False)
         ax.set_xlim(x[0], cap)
         ax.set_xlabel("Time (s)")
         ax.set_ylabel("Bounds, normalised per query")
