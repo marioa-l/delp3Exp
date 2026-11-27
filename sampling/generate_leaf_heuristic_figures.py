@@ -24,7 +24,7 @@ Writes PDF and PNG to --output_dir:
                             time, one figure per configuration (appendix)
 and conv_curves.csv with every plotted mean and standard error, and
 conv_funnel_configs.csv with the counts behind each conv_funnel figure, and
-conv_example_intervals_{C,D}_{queries,summary}.csv with the data of panels C
+conv_example_intervals_{C,D}_{queries,summary,traces}.csv with the data of panels C
 and D (see export_funnel).
 
 Compare the order within a method against k, and the methods against time:
@@ -464,7 +464,16 @@ def fig_example(res, tr, present, out, groups):
                    for k in sub[KEY].itertuples(index=False) for f in ("random", "guided"))
         x = np.unique(np.round(np.logspace(0, np.log10(kmax), 80)).astype(int))
         med, raw = funnel(axb, x, sub, groups, [(m, "random"), (m, "guided")], "k", faint=True)
-        export_funnel(out, f"conv_example_intervals_{'CD'[c]}", x, "k", sub, raw)
+        name = f"conv_example_intervals_{'CD'[c]}"
+        export_funnel(out, name, x, "k", sub, raw)
+        # The same queries as recorded: l and u after each kept sample, not
+        # normalised and not resampled onto the plotting grid.
+        pd.concat([groups[tuple(k) + (m, f)].assign(curve=LABEL[(m, f)])
+                   for k in sub[KEY].itertuples(index=False) for f in ("random", "guided")]) \
+            .merge(sub[KEY + ["exact_l", "exact_u"]], on=KEY) \
+            [KEY + ["curve", "k", "t", "calls", "l", "u", "mass", "exact_l", "exact_u"]] \
+            .to_csv(os.path.join(out, f"{name}_traces.csv"), index=False)
+        print(f"wrote {name}_traces.csv")
         axb.text(0.97, 0.5, f"{key[0].upper()}, n = {len(sub)}", transform=axb.transAxes,
                  ha="right", va="center", fontsize=11)
         axb.set_xlabel("Distinct samples visited, k")
