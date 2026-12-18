@@ -519,6 +519,114 @@ def fig_config_funnels(res, present, out, groups):
     print("wrote conv_funnel_configs.csv")
 
 
+# ── One row per configuration: one query, both algorithms, then all queries ──
+ROW_CONFIGS = ("ssc", "css", "smm")     # subprograms, scenarios, and a mixed case
+SHADE = {("worlds", "lower"): "#0072B2", ("worlds", "upper"): "#56B4E9",
+         ("programs", "lower"): "#D55E00", ("programs", "upper"): "#E69F00"}
+
+
+def remaining(L, U, sub):
+    """Remaining distance of each bound to its exact value, as a fraction of
+    its whole way: (alpha^l - l) / alpha^l (0 when alpha^l = 0, exact from the
+    start) and (u - alpha^u) / (1 - alpha^u). Both go from 1 to 0."""
+    el, eu = sub.exact_l.values[:, None], sub.exact_u.values[:, None]
+    rl = np.where(el > 0, np.clip((el - L) / np.where(el > 0, el, 1), 0, 1), 0.0)
+    ru = np.clip((U - eu) / (1 - eu), 0, 1)
+    return rl, ru
+
+
+def pick_query(sub, m):
+    """The query of median speed-up of method m (guided over uniform) among
+    those where both orders reach the exact interval and uniform needs >= 10 s;
+    failing that, the one of median guided time."""
+    q = sub[sub[f"{m}_random_tte"].notna() & sub[f"{m}_guided_tte"].notna()
+            & (sub[f"{m}_random_tte"] >= 10)]
+    if not q.empty:
+        q = q.assign(r=np.log(q[f"{m}_guided_tte"] / q[f"{m}_random_tte"])).sort_values("r")
+    else:
+        q = sub[sub[f"{m}_guided_tte"].notna()].sort_values(f"{m}_guided_tte")
+        q = q if not q.empty else sub
+    return q.iloc[len(q) // 2]
+
+
+def fig_config_rows(res, present, out, groups, cfgs=ROW_CONFIGS):
+    """Per configuration (row): one query with SamplEM and with SamplAM, l and
+    u sample by sample (uniform dashed, guided solid); then, over every query
+    of the configuration with alpha^u < 1, the median remaining distance of
+    each bound against time for both algorithms (dark: lower, light: upper),
+    with the interquartile range of the guided runs."""
+    cap = float(res.time_limit.iloc[0])
+    xt = np.logspace(-1, np.log10(cap), 90)
+    fig, axes = plt.subplots(len(cfgs), 3, figsize=(14, 3.7 * len(cfgs)))
+    rows, picks = [], []
+    for r, cfg in enumerate(cfgs):
+        sub = res[(res.config == cfg) & (res.exact_u < 1 - EPS)]
+        rec = sub.rec_split.value_counts().idxmax()
+        q = pick_query(sub[sub.rec_split == rec], rec)
+        key = tuple(q[KEY])
+        picks.append(dict(config=cfg, n=len(sub), recommended=REC[rec], model=key[1],
+                          literal=key[2], exact_l=q.exact_l, exact_u=q.exact_u,
+                          **{f"{m}_{f}_tte": q[f"{m}_{f}_tte"] for m, f in present}))
+        for c, m in enumerate(("worlds", "programs")):
+            ax = axes[r, c]
+            ax.axhspan(q.exact_l, q.exact_u, color="0.85", lw=0)
+            if q.exact_u - q.exact_l < 0.01:
+                ax.axhline(q.exact_l, color="0.5", lw=1)
+            for f in ("random", "guided"):
+                t = groups[key + (m, f)]
+                for col in ("l", "u"):
+                    ax.step(t.k, t[col], STYLE[f], where="post", color=COLOR[m], lw=1.8)
+            ax.set_xscale("log")
+            ax.set_ylim(-0.02, 1.02)
+            letter(ax, "ABCDEFGHI"[3 * r + c])
+        ax = axes[r, 2]
+        for m in ("worlds", "programs"):
+            for f in ("random", "guided"):
+                rl, ru = remaining(*bounds_on(sub, groups, m, f, xt, "t"), sub)
+                for b, y in (("lower", rl), ("upper", ru)):
+                    q1, med, q3 = (np.quantile(y, p, 0) for p in (.25, .5, .75))
+                    if f == "guided":
+                        ax.fill_between(xt, q1, q3, color=SHADE[(m, b)], alpha=0.15, lw=0)
+                    ax.plot(xt, med, STYLE[f], color=SHADE[(m, b)], lw=1.8)
+                    rows += [dict(config=cfg, curve=LABEL[(m, f)], bound=b, t=x, median=a,
+                                  q25=lo, q75=hi, n=len(y))
+                             for x, a, lo, hi in zip(xt, med, q1, q3)]
+        ax.set_xscale("log")
+        ax.set_xlim(xt[0], cap)
+        ax.set_ylim(-0.02, 1.02)
+        # bottom left stays empty: the curves start top left and end bottom right
+        ax.text(0.03, 0.04, f"{cfg.upper()}, n = {len(sub)}", transform=ax.transAxes,
+                ha="left", va="bottom", fontsize=11)
+        letter(ax, "ABCDEFGHI"[3 * r + 2])
+        axes[r, 0].set_ylabel("Probability")
+        axes[r, 2].set_ylabel("Remaining distance\nto the exact bound")
+        fig.text(0.005, 1 - (r + 0.5) / len(cfgs), cfg.upper(), rotation=90,
+                 ha="left", va="center", fontsize=14, fontweight="bold")
+        print(f"row {cfg}: n={len(sub)}, recommended {REC[rec]}, query {key[1]} {key[2]}")
+    axes[-1, 0].set_xlabel("Distinct scenarios visited, k")
+    axes[-1, 1].set_xlabel("Distinct subprograms visited, k")
+    axes[-1, 2].set_xlabel("Time (s)")
+    fig.tight_layout(rect=(0.02, 0, 1, 1))
+    # Line styles hold in every panel; the shades only in the third column.
+    first = fig.legend([plt.Rectangle((0, 0), 1, 1, color="0.85")]
+                       + [plt.Line2D([], [], color=COLOR[m], ls=STYLE[f], lw=2)
+                          for m, f in present],
+                       ["Exact interval"] + [LABEL[c] for c in present],
+                       loc="upper center", ncol=5, frameon=False, fontsize=10,
+                       bbox_to_anchor=(0.5, 0.0))
+    fig.add_artist(first)
+    fig.legend([plt.Line2D([], [], color=SHADE[(m, b)], lw=3)
+                for m in ("worlds", "programs") for b in ("lower", "upper")],
+               [f"{REC[m].capitalize()}, {b} bound" for m in ("worlds", "programs")
+                for b in ("lower", "upper")],
+               title="C, F, I", title_fontsize=10, loc="upper center", ncol=4,
+               frameon=False, fontsize=10, bbox_to_anchor=(0.5, -0.035))
+    save(fig, out, "conv_config_rows")
+    pd.DataFrame(rows).to_csv(os.path.join(out, "conv_config_rows.csv"), index=False)
+    pd.DataFrame(picks).to_csv(os.path.join(out, "conv_config_rows_queries.csv"), index=False)
+    print("wrote conv_config_rows.csv, conv_config_rows_queries.csv")
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument("--input_dir", default="results_tte/leaf_heuristics_v5")
@@ -545,6 +653,7 @@ def main():
     fig_exact(res, tr, present, args.output_dir)
     fig_example(res, tr, present, args.output_dir, groups)
     fig_config_funnels(res, present, args.output_dir, groups)
+    fig_config_rows(res, present, args.output_dir, groups)
     for tag in tags:
         fig_leaf_exact(res, present, args.output_dir, tag)
         fig_leaf_grid(res, tr, present, args.output_dir, tag, "gap")
