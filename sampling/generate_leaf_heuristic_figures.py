@@ -97,8 +97,8 @@ def save(fig, out, name):
     print("wrote", name)
 
 
-def letter(ax, s):
-    ax.text(-0.13, 1.02, s, transform=ax.transAxes, fontsize=14,
+def letter(ax, s, size=14):
+    ax.text(-0.13, 1.02, s, transform=ax.transAxes, fontsize=size,
             fontweight="bold", va="bottom")
 
 
@@ -549,15 +549,29 @@ def pick_query(sub, m):
     return q.iloc[len(q) // 2]
 
 
-def fig_config_rows(res, present, out, groups, cfgs=ROW_CONFIGS):
+# Type for a figure printed at the full text width (about 6 in from 11 in).
+ROW_FS = {"label": 16, "tick": 14, "legend": 14, "letter": 18, "row": 18, "note": 14}
+
+
+def fig_config_rows(*args, **kw):
+    with plt.rc_context({"axes.labelsize": ROW_FS["label"],
+                         "xtick.labelsize": ROW_FS["tick"],
+                         "ytick.labelsize": ROW_FS["tick"]}):
+        _config_rows(*args, **kw)
+
+
+def _config_rows(res, present, out, groups, cfgs=ROW_CONFIGS, xcol="t"):
     """Per configuration (row): one query with SamplEM and with SamplAM, l and
     u sample by sample (uniform dashed, guided solid); then, over every query
     of the configuration with alpha^u < 1, the median remaining distance of
-    each bound against time for both algorithms (dark: lower, light: upper),
-    with the interquartile range of the guided runs."""
+    each bound for both algorithms (dark: lower, light: upper), with the
+    interquartile range of the guided runs. The third panel is against time
+    (xcol "t") or against distinct samples (xcol "k", written with suffix _k:
+    a subprogram groups several scenarios, so k does not compare the two
+    algorithms on equal terms). After a run ends, its final state is kept."""
     cap = float(res.time_limit.iloc[0])
-    xt = np.logspace(-1, np.log10(cap), 90)
-    fig, axes = plt.subplots(len(cfgs), 3, figsize=(14, 3.7 * len(cfgs)))
+    suffix = "" if xcol == "t" else f"_{xcol}"
+    fig, axes = plt.subplots(len(cfgs), 3, figsize=(11, 3.2 * len(cfgs)))
     rows, picks = [], []
     for r, cfg in enumerate(cfgs):
         sub = res[(res.config == cfg) & (res.exact_u < 1 - EPS)]
@@ -578,53 +592,59 @@ def fig_config_rows(res, present, out, groups, cfgs=ROW_CONFIGS):
                     ax.step(t.k, t[col], STYLE[f], where="post", color=COLOR[m], lw=1.8)
             ax.set_xscale("log")
             ax.set_ylim(-0.02, 1.02)
-            letter(ax, "ABCDEFGHI"[3 * r + c])
+            letter(ax, "ABCDEFGHI"[3 * r + c], ROW_FS["letter"])
         ax = axes[r, 2]
+        if xcol == "t":
+            xs = np.logspace(-1, np.log10(cap), 90)
+        else:
+            kmax = max(int(groups[tuple(k) + (m, f)].k.max())
+                       for k in sub[KEY].itertuples(index=False) for m, f in present)
+            xs = np.unique(np.round(np.logspace(0, np.log10(kmax), 90)).astype(int))
         for m in ("worlds", "programs"):
             for f in ("random", "guided"):
-                rl, ru = remaining(*bounds_on(sub, groups, m, f, xt, "t"), sub)
+                rl, ru = remaining(*bounds_on(sub, groups, m, f, xs, xcol), sub)
                 for b, y in (("lower", rl), ("upper", ru)):
                     q1, med, q3 = (np.quantile(y, p, 0) for p in (.25, .5, .75))
                     if f == "guided":
-                        ax.fill_between(xt, q1, q3, color=SHADE[(m, b)], alpha=0.15, lw=0)
-                    ax.plot(xt, med, STYLE[f], color=SHADE[(m, b)], lw=1.8)
-                    rows += [dict(config=cfg, curve=LABEL[(m, f)], bound=b, t=x, median=a,
-                                  q25=lo, q75=hi, n=len(y))
-                             for x, a, lo, hi in zip(xt, med, q1, q3)]
+                        ax.fill_between(xs, q1, q3, color=SHADE[(m, b)], alpha=0.15, lw=0)
+                    ax.plot(xs, med, STYLE[f], color=SHADE[(m, b)], lw=1.8)
+                    rows += [{"config": cfg, "curve": LABEL[(m, f)], "bound": b, xcol: x,
+                              "median": a, "q25": lo, "q75": hi, "n": len(y)}
+                             for x, a, lo, hi in zip(xs, med, q1, q3)]
         ax.set_xscale("log")
-        ax.set_xlim(xt[0], cap)
+        ax.set_xlim(xs[0], xs[-1])
         ax.set_ylim(-0.02, 1.02)
-        # bottom left stays empty: the curves start top left and end bottom right
-        ax.text(0.03, 0.04, f"{cfg.upper()}, n = {len(sub)}", transform=ax.transAxes,
-                ha="left", va="bottom", fontsize=11)
-        letter(ax, "ABCDEFGHI"[3 * r + 2])
+        # outside the axes: the row label already names the configuration
+        ax.text(1.0, 1.02, f"n = {len(sub)}", transform=ax.transAxes,
+                ha="right", va="bottom", fontsize=ROW_FS["note"])
+        letter(ax, "ABCDEFGHI"[3 * r + 2], ROW_FS["letter"])
         axes[r, 0].set_ylabel("Probability")
         axes[r, 2].set_ylabel("Remaining distance\nto the exact bound")
         fig.text(0.005, 1 - (r + 0.5) / len(cfgs), cfg.upper(), rotation=90,
-                 ha="left", va="center", fontsize=14, fontweight="bold")
+                 ha="left", va="center", fontsize=ROW_FS["row"], fontweight="bold")
         print(f"row {cfg}: n={len(sub)}, recommended {REC[rec]}, query {key[1]} {key[2]}")
     axes[-1, 0].set_xlabel("Distinct scenarios visited, k")
     axes[-1, 1].set_xlabel("Distinct subprograms visited, k")
-    axes[-1, 2].set_xlabel("Time (s)")
-    fig.tight_layout(rect=(0.02, 0, 1, 1))
+    axes[-1, 2].set_xlabel("Time (s)" if xcol == "t" else "Distinct samples visited, k")
+    fig.tight_layout(rect=(0.035, 0, 1, 1))
     # Line styles hold in every panel; the shades only in the third column.
     first = fig.legend([plt.Rectangle((0, 0), 1, 1, color="0.85")]
                        + [plt.Line2D([], [], color=COLOR[m], ls=STYLE[f], lw=2)
                           for m, f in present],
                        ["Exact interval"] + [LABEL[c] for c in present],
-                       loc="upper center", ncol=5, frameon=False, fontsize=10,
+                       loc="upper center", ncol=3, frameon=False, fontsize=ROW_FS["legend"],
                        bbox_to_anchor=(0.5, 0.0))
     fig.add_artist(first)
     fig.legend([plt.Line2D([], [], color=SHADE[(m, b)], lw=3)
                 for m in ("worlds", "programs") for b in ("lower", "upper")],
                [f"{REC[m].capitalize()}, {b} bound" for m in ("worlds", "programs")
                 for b in ("lower", "upper")],
-               title="C, F, I", title_fontsize=10, loc="upper center", ncol=4,
-               frameon=False, fontsize=10, bbox_to_anchor=(0.5, -0.035))
-    save(fig, out, "conv_config_rows")
-    pd.DataFrame(rows).to_csv(os.path.join(out, "conv_config_rows.csv"), index=False)
+               title="C, F, I", title_fontsize=ROW_FS["legend"], loc="upper center", ncol=2,
+               frameon=False, fontsize=ROW_FS["legend"], bbox_to_anchor=(0.5, -0.075))
+    save(fig, out, f"conv_config_rows{suffix}")
+    pd.DataFrame(rows).to_csv(os.path.join(out, f"conv_config_rows{suffix}.csv"), index=False)
     pd.DataFrame(picks).to_csv(os.path.join(out, "conv_config_rows_queries.csv"), index=False)
-    print("wrote conv_config_rows.csv, conv_config_rows_queries.csv")
+    print(f"wrote conv_config_rows{suffix}.csv, conv_config_rows_queries.csv")
 
 
 def main():

@@ -425,3 +425,11 @@ step 2; the heuristics subsection (negative result) will be replaced after
 step 3. `images/final_tree_abst.pdf` still shows the 5-question tree;
 `final_tree_abst_v2.pptx` is the 8-question one, to restyle and export once
 the tree is refitted (it will change again).
+
+2026-12-18: Fig. 6 (label fig:example) is now `conv_config_rows` (time version):
+rows SSC, CSS, SMM; per row one query with SamplEM and with SamplAM (l and u
+against k), then the remaining distance of each bound (N3, the group's choice
+of normalisation) over the queries with alpha^u < 1, both algorithms, against
+time. `fig_config_rows(..., xcol="k")` draws the sample-axis variant
+(`conv_config_rows_k`), not used: k favours SamplAM since a subprogram groups
+scenarios. The appendix funnels still use the band normalisation.
